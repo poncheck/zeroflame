@@ -17,6 +17,14 @@ if [ -n "$BOOST_EMAIL" ] && [ -n "$BOOST_PASSWORD" ]; then
       sleep 60
     done
   ) &
+
+  echo "[entrypoint] Starting background green bean catalog sync loop (every 1h)."
+  (
+    while true; do
+      python3 scripts/boost_beans_sync.py --quiet || echo "[beans_sync] run failed, will retry in 1h" >&2
+      sleep 3600
+    done
+  ) &
 else
   echo "[entrypoint] BOOST_EMAIL/BOOST_PASSWORD not set — skipping automatic Boost sync."
   echo "[entrypoint] You can still browse/edit an already-populated database."
