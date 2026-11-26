@@ -43,7 +43,36 @@
       {% endif %}
     </dd>
     <dt>Kod Boost</dt><dd>{{ bean['boost_bean_cd'] or '—' }}</dd>
-    <dt>Aktualny stan (Boost)</dt><dd>{{ bean['current_stock_kg'] if bean['current_stock_kg'] is not none else '—' }} kg</dd>
+    <dt>Aktualny stan (Boost)</dt><dd>{{ bean['current_stock_kg'] if bean['current_stock_kg'] is not none else '—' }} kg
+      {% if can_edit %}
+      <button type="button" id="stockAdjustToggle" style="margin-left:8px; font-size:11px; padding:2px 8px;">✎ koryguj</button>
+      {% endif %}
+    </dd>
+    {% if can_edit %}
+    <dd style="display:none; margin-top:6px;" id="stockAdjustWrap">
+      <form method="post" action="{{ url_for('inventory_adjust_stock', code=bean['code']) }}"
+            style="padding:10px; border:1px solid #d8cbb9; border-radius:8px; background:#faf6ef;">
+        <label style="display:block; font-size:12px; color:#776a5a; margin-bottom:6px;">
+          Rzeczywisty stan (kg)
+          <input type="number" step="0.01" name="new_stock_kg" required
+                 value="{{ bean['current_stock_kg'] if bean['current_stock_kg'] is not none else '' }}"
+                 style="width:100%; padding:5px 8px; margin-top:2px;">
+        </label>
+        <label style="display:block; font-size:12px; color:#776a5a; margin-bottom:6px;">
+          Powód korekty (opcjonalnie)
+          <input type="text" name="notes" placeholder="np. nowa dostawa z Boost bez podanej ilości, przeliczenie fizyczne"
+                 style="width:100%; padding:5px 8px; margin-top:2px;">
+        </label>
+        <div style="display:flex; gap:8px;">
+          <button type="submit" style="font-size:12px; padding:4px 10px;">Zapisz korektę</button>
+          <button type="button" id="stockAdjustCancel" style="font-size:12px; padding:4px 10px; background:#9a8b73;">Anuluj</button>
+        </div>
+        <p style="font-size:11px; color:#776a5a; margin:6px 0 0;">
+          Zapisuje się jako ruch magazynowy typu „korekta” (różnica między podaną a aktualną ilością) — widoczny w historii ruchów poniżej.
+        </p>
+      </form>
+    </dd>
+    {% endif %}
     <dt>Liczba wypałów</dt><dd>{{ bean['roast_count'] }}</dd>
     <dt>Liczba batchy (unikalnych profili)</dt><dd>{{ bean['batch_count'] if bean['batch_count'] is not none else '—' }}</dd>
     <dt>Pierwsze użycie</dt><dd>{{ (bean['first_used'] or '—')[:10] }}</dd>
@@ -189,4 +218,22 @@
   <p style="margin-top:10px; color:#776a5a;">Brak jeszcze cuppingów dla tego ziarna.</p>
   {% endif %}
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const toggleBtn = document.getElementById('stockAdjustToggle');
+  const wrap = document.getElementById('stockAdjustWrap');
+  const cancelBtn = document.getElementById('stockAdjustCancel');
+  if (toggleBtn && wrap) {
+    toggleBtn.addEventListener('click', function () {
+      wrap.style.display = wrap.style.display === 'none' ? 'block' : 'none';
+    });
+  }
+  if (cancelBtn && wrap) {
+    cancelBtn.addEventListener('click', function () {
+      wrap.style.display = 'none';
+    });
+  }
+});
+</script>
 {% endblock %}

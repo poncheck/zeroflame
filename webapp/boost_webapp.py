@@ -926,6 +926,48 @@ def inventory_delete_tag(code, tag):
     return redirect(url_for("inventory_detail", code=code))
 
 
+@app.route("/inventory/<path:code>/adjust-stock", methods=["POST"])
+@role_required("admin", "roaster")
+def inventory_adjust_stock(code):
+    """Manually correct a bean's current stock (e.g. Boost's catalog pulled
+    in a new bean with no/wrong starting quantity, or a physical recount).
+    Recorded as an 'adjustment' stock_movement for the DELTA versus the
+    currently computed stock, never a raw UPDATE on beans.current_stock_kg
+    -- that column is always recomputed fresh from delivery-usage+adjustment
+    by recompute_bean_stats(), so a bare UPDATE would just get silently
+    overwritten (often to 0 or negative) the next time anything recomputes."""
+    conn = get_inv_conn()
+    cur = conn.cursor()
+    row = cur.execute("SELECT current_stock_kg FROM beans WHERE code=?", (code,)).fetchone()
+    if not row:
+        conn.close()
+        abort(404)
+
+    try:
+        new_stock = float(request.form.get("new_stock_kg", "").strip().replace(",", "."))
+    except (TypeError, ValueError):
+        conn.close()
+        abort(400)
+
+    current_stock = row[0] or 0.0
+    delta = new_stock - current_stock
+    notes = request.form.get("notes", "").strip() or f"korekta ręczna: {current_stock:.3f}kg → {new_stock:.3f}kg"
+    now_iso = datetime.now(WARSAW_TZ).isoformat()
+
+    cur.execute(
+        "INSERT INTO stock_movements (bean_code, movement_type, amount_kg, movement_date, notes, source) "
+        "VALUES (?, 'adjustment', ?, ?, ?, 'manual')",
+        (code, delta, now_iso, notes),
+    )
+    conn.commit()
+
+    from scripts.inventory_sync import recompute_bean_stats
+    recompute_bean_stats(conn, code)
+    conn.close()
+
+    return redirect(url_for("inventory_detail", code=code))
+
+
 @app.route("/inventory/<path:code>/set-status", methods=["POST"])
 @role_required("admin", "roaster")
 def inventory_set_status(code):
