@@ -20,9 +20,13 @@ import os
 import sys
 import sqlite3
 import argparse
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.config import DB_PATH as MAIN_DB, INV_DB_PATH as INV_DB  # noqa: E402
+
+WARSAW_TZ = ZoneInfo("Europe/Warsaw")
 
 
 def sync_new_usage_movements(main_conn, inv_conn):
@@ -60,6 +64,45 @@ def sync_new_usage_movements(main_conn, inv_conn):
 
     inv_conn.commit()
     return inserted, unknown_bean_roasts
+
+
+def adjust_bean_stock(inv_conn, bean_code, new_stock_kg, notes=None, source="manual"):
+    """The ONE place that corrects a bean's current stock to a target value.
+
+    Always writes the DELTA versus the currently computed stock as a single
+    'adjustment' stock_movement, then recomputes -- never a raw UPDATE on
+    beans.current_stock_kg, which recompute_bean_stats() always overwrites
+    fresh from delivery-usage+adjustment on its next run anyway.
+
+    Used by three callers that all need the exact same correct behaviour:
+      - the manual '✎ koryguj' button on the bean detail page (source='manual')
+      - seeding a brand-new bean's starting stock from Boost's catalog
+        (source='boost_api', notes='stan początkowy wg katalogu Boost')
+      - periodic reconciliation against Boost's live totalAmount for beans
+        that already exist locally (source='boost_api_reconcile')
+
+    No-ops (returns None) when the delta would be zero, so a reconciliation
+    pass run every hour doesn't pile up a useless chain of 0.000kg movements
+    for every bean that hasn't actually changed.
+    """
+    row = inv_conn.execute("SELECT current_stock_kg FROM beans WHERE code=?", (bean_code,)).fetchone()
+    if not row:
+        raise ValueError(f"Unknown bean code: {bean_code}")
+
+    current_stock = row[0] or 0.0
+    delta = round(new_stock_kg - current_stock, 3)
+    if delta == 0:
+        return None
+
+    inv_conn.execute(
+        "INSERT INTO stock_movements (bean_code, movement_type, amount_kg, movement_date, notes, source) "
+        "VALUES (?, 'adjustment', ?, ?, ?, ?)",
+        (bean_code, delta, datetime.now(WARSAW_TZ).isoformat(),
+         notes or f"korekta: {current_stock:.3f}kg → {new_stock_kg:.3f}kg", source),
+    )
+    inv_conn.commit()
+    recompute_bean_stats(inv_conn, bean_code)
+    return delta
 
 
 def recompute_bean_stats(inv_conn, bean_code=None):

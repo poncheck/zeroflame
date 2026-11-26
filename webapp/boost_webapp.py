@@ -931,14 +931,15 @@ def inventory_delete_tag(code, tag):
 def inventory_adjust_stock(code):
     """Manually correct a bean's current stock (e.g. Boost's catalog pulled
     in a new bean with no/wrong starting quantity, or a physical recount).
-    Recorded as an 'adjustment' stock_movement for the DELTA versus the
-    currently computed stock, never a raw UPDATE on beans.current_stock_kg
-    -- that column is always recomputed fresh from delivery-usage+adjustment
-    by recompute_bean_stats(), so a bare UPDATE would just get silently
-    overwritten (often to 0 or negative) the next time anything recomputes."""
+    Goes through the same adjust_bean_stock() helper used by the hourly
+    Boost reconciliation (boost_beans_sync.py) -- one unified mechanism for
+    "set this bean's stock to X", whether triggered by a human here or by
+    the automatic sync against Boost's catalog. Always records the DELTA
+    as a single 'adjustment' stock_movement and recomputes, never a raw
+    UPDATE on beans.current_stock_kg (which would just get silently
+    overwritten the next time anything recomputes)."""
     conn = get_inv_conn()
-    cur = conn.cursor()
-    row = cur.execute("SELECT current_stock_kg FROM beans WHERE code=?", (code,)).fetchone()
+    row = conn.execute("SELECT 1 FROM beans WHERE code=?", (code,)).fetchone()
     if not row:
         conn.close()
         abort(404)
@@ -949,20 +950,9 @@ def inventory_adjust_stock(code):
         conn.close()
         abort(400)
 
-    current_stock = row[0] or 0.0
-    delta = new_stock - current_stock
-    notes = request.form.get("notes", "").strip() or f"korekta ręczna: {current_stock:.3f}kg → {new_stock:.3f}kg"
-    now_iso = datetime.now(WARSAW_TZ).isoformat()
-
-    cur.execute(
-        "INSERT INTO stock_movements (bean_code, movement_type, amount_kg, movement_date, notes, source) "
-        "VALUES (?, 'adjustment', ?, ?, ?, 'manual')",
-        (code, delta, now_iso, notes),
-    )
-    conn.commit()
-
-    from scripts.inventory_sync import recompute_bean_stats
-    recompute_bean_stats(conn, code)
+    notes = request.form.get("notes", "").strip() or None
+    from scripts.inventory_sync import adjust_bean_stock
+    adjust_bean_stock(conn, code, new_stock, notes=notes, source="manual")
     conn.close()
 
     return redirect(url_for("inventory_detail", code=code))
