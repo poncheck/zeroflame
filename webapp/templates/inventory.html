@@ -1,11 +1,25 @@
 {% extends "base.html" %}
 {% block title %}Magazyn kaw — Zeroflame{% endblock %}
 {% block content %}
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    {% for category, msg in messages %}
+    <div class="flash-msg {{ 'flash-error' if category=='error' else 'flash-ok' }}" style="padding:10px 14px; margin-bottom:12px; border-radius:6px; {% if category=='error' %}background:#fde2e2; color:#8a2b2b; border:1px solid #e9a3a3;{% else %}background:#e4f3e4; color:#2b5e2b; border:1px solid #a9d9a9;{% endif %}">{{ msg }}</div>
+    {% endfor %}
+  {% endif %}
+{% endwith %}
 <div class="stat-grid">
   <div class="stat"><div class="num">{{ total_beans }}</div><div class="label">Ziaren w historii</div></div>
   <div class="stat"><div class="num">{{ active_beans }}</div><div class="label">Aktywne w Boost</div></div>
   <div class="stat"><div class="num">{{ total_roasts_with_bean }}</div><div class="label">Wypałów z przypisanym ziarnem</div></div>
 </div>
+
+{% if session.get('role') in ('admin', 'roaster') %}
+<form method="post" action="{{ url_for('inventory_sync_boost') }}" style="margin-bottom:14px;">
+  <button type="submit">⟳ Synchronizuj z Boost</button>
+  <span style="color:#776a5a; font-size:0.9em; margin-left:8px;">Dociąga nowe ziarna z katalogu Boost i koryguje ilość dla wszystkich ziaren, jeśli się nie zgadza.</span>
+</form>
+{% endif %}
 
 <form class="filters" method="get">
   <select name="status" onchange="this.form.submit()">

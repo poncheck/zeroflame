@@ -24,7 +24,7 @@ import argparse
 from functools import wraps
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from flask import Flask, render_template, request, redirect, url_for, jsonify, abort, session, Response
+from flask import Flask, render_template, request, redirect, url_for, jsonify, abort, session, Response, flash, get_flashed_messages
 from werkzeug.security import check_password_hash, generate_password_hash
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -845,6 +845,41 @@ def roast_curve(prfl_m_cd):
     controls = [dict(r) for r in cur.fetchall()]
     conn.close()
     return jsonify({"temps": temps, "controls": controls})
+
+
+@app.route("/inventory/sync", methods=["POST"])
+@role_required("admin", "roaster")
+def inventory_sync_boost():
+    """Manual 'Synchronizuj z Boost' button (no automatic background sync
+    anymore -- Marcin preferred a button he hits when something looks off,
+    over an hourly cron). Pulls Boost's live green bean catalog and, for
+    every bean in it: creates any code not yet known locally (seeding its
+    starting stock from Boost) and reconciles the stock of every
+    ALREADY-known bean against Boost's reported totalAmount. Both paths go
+    through scripts.inventory_sync.adjust_bean_stock() -- the same single
+    mechanism the '✎ koryguj' button on a bean's detail page uses -- so a
+    manual correction and this sync can never silently fight each other."""
+    from scripts.boost_beans_sync import sync_beans
+    try:
+        added, linked, reconciled = sync_beans(quiet=True)
+    except Exception as exc:
+        flash(f"Synchronizacja z Boost nie powiodła się: {exc}", "error")
+        return redirect(url_for("inventory_list"))
+
+    if not added and not linked and not reconciled:
+        flash("Synchronizacja z Boost: wszystko już zgodne, brak zmian.", "ok")
+    else:
+        parts = []
+        if added:
+            parts.append(f"dodano {len(added)} nowych ziaren ({', '.join(added)})")
+        if reconciled:
+            details = ", ".join(f"{code} ({delta:+.1f}kg)" for code, delta in reconciled)
+            parts.append(f"skorygowano ilość dla {len(reconciled)} ziaren wg Boost: {details}")
+        if linked:
+            parts.append(f"podlinkowano {len(linked)} ziaren z kodem Boost")
+        flash("Synchronizacja z Boost: " + "; ".join(parts) + ".", "ok")
+
+    return redirect(url_for("inventory_list"))
 
 
 @app.route("/inventory")

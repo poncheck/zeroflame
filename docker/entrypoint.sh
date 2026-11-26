@@ -2,6 +2,10 @@
 # Container entrypoint: initializes the SQLite schemas (idempotent), starts
 # a background loop that syncs new Boost roasts every minute (only if
 # BOOST_EMAIL/BOOST_PASSWORD are set), and runs the webapp in the foreground.
+# NOTE: the green bean catalog (new beans + stock reconciliation against
+# Boost) is NOT synced automatically here — it's manual, via the
+# "Synchronizuj z Boost" button on /inventory (see boost_beans_sync.sync_beans()
+# called from webapp/boost_webapp.py's /inventory/sync route).
 set -e
 
 cd /app
@@ -15,14 +19,6 @@ if [ -n "$BOOST_EMAIL" ] && [ -n "$BOOST_PASSWORD" ]; then
     while true; do
       python3 scripts/boost_incremental_update.py || echo "[sync] run failed, will retry in 60s" >&2
       sleep 60
-    done
-  ) &
-
-  echo "[entrypoint] Starting background green bean catalog sync loop (every 1h)."
-  (
-    while true; do
-      python3 scripts/boost_beans_sync.py --quiet || echo "[beans_sync] run failed, will retry in 1h" >&2
-      sleep 3600
     done
   ) &
 else
