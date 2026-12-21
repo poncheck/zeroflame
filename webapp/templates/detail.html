@@ -309,6 +309,18 @@ function drawLegend(ctx, geom, entries) {
   });
 }
 
+function autoRange(vals, pad) {
+  // Auto-scale to the ACTUAL data range (with a little breathing room), never
+  // forcing a 0 floor -- Hot Air on this roaster rarely drops below ~200°C and
+  // Internal rarely below ~90°C, so clamping the axis to start at 0 squashes
+  // the real curve into a thin band at the top of the chart.
+  if (!vals.length) return [0, 100];
+  const min = Math.min(...vals), max = Math.max(...vals);
+  if (min === max) return [min - 5, max + 5];
+  const margin = (max - min) * (pad === undefined ? 0.08 : pad);
+  return [min - margin, max + margin];
+}
+
 function drawTempChart(points, milestones) {
   const canvas = document.getElementById('tempChart');
   const ctx = canvas.getContext('2d');
@@ -328,11 +340,9 @@ function drawTempChart(points, milestones) {
   // a shared axis flattens Internal's real signal into a thin band at the
   // bottom, so it gets its OWN right-hand axis/scale instead.
   const leftVals = points.flatMap(p => [p.internal, p.tower]).filter(v => v != null);
-  const minLeft = Math.min(...leftVals, 0);
-  const maxLeft = Math.max(...leftVals, 100);
+  const [minLeft, maxLeft] = autoRange(leftVals);
   const hotVals = points.map(p => p.hotair).filter(v => v != null);
-  const minHot = hotVals.length ? Math.min(...hotVals, 0) : 0;
-  const maxHot = hotVals.length ? Math.max(...hotVals, 100) : 100;
+  const [minHot, maxHot] = autoRange(hotVals);
 
   drawYAxis(ctx, geom, minLeft, maxLeft, 'left', '#776a5a', true);
   if (hotVals.length) drawYAxis(ctx, geom, minHot, maxHot, 'right', '#2f6b8f', false);
