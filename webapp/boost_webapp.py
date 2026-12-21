@@ -831,20 +831,39 @@ def batches_from_roasts():
 
 @app.route("/api/roast/<prfl_m_cd>/curve")
 def roast_curve(prfl_m_cd):
+    """One merged per-second series for the roast's two charts (temps + heat-source
+    levels) AND the shared hover tooltip -- keyed on rst_time so the frontend never
+    has to assume the two source tables share identical row counts/ordering."""
     conn = get_conn()
     cur = conn.cursor()
     cur.execute(
         "SELECT rst_time, internal_c_temp, tower_drum_c_temp, hot_air_c_temp FROM roast_temps "
         "WHERE prfl_m_cd=? ORDER BY rst_time", (prfl_m_cd,)
     )
-    temps = [dict(r) for r in cur.fetchall()]
+    temps = {row["rst_time"]: dict(row) for row in cur.fetchall()}
     cur.execute(
-        "SELECT rst_time, hot_air_lvl, hlgn_lvl FROM roast_controls WHERE prfl_m_cd=? ORDER BY rst_time",
-        (prfl_m_cd,)
+        "SELECT rst_time, hot_air_lvl, hlgn_lvl, band_lvl, agt_lvl, blower_lvl FROM roast_controls "
+        "WHERE prfl_m_cd=? ORDER BY rst_time", (prfl_m_cd,)
     )
-    controls = [dict(r) for r in cur.fetchall()]
+    controls = {row["rst_time"]: dict(row) for row in cur.fetchall()}
     conn.close()
-    return jsonify({"temps": temps, "controls": controls})
+
+    all_times = sorted(set(temps) | set(controls))
+    points = []
+    for t in all_times:
+        tm, ct = temps.get(t, {}), controls.get(t, {})
+        points.append({
+            "t": t,
+            "internal": tm.get("internal_c_temp"),
+            "tower": tm.get("tower_drum_c_temp"),
+            "hotair": tm.get("hot_air_c_temp"),
+            "hot_air_lvl": ct.get("hot_air_lvl"),
+            "hlgn_lvl": ct.get("hlgn_lvl"),
+            "band_lvl": ct.get("band_lvl"),
+            "agt_lvl": ct.get("agt_lvl"),
+            "blower_lvl": ct.get("blower_lvl"),
+        })
+    return jsonify({"points": points})
 
 
 @app.route("/inventory/sync", methods=["POST"])

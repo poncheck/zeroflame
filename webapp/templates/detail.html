@@ -81,9 +81,15 @@
 </div>
 
 <div class="card">
-  <h3 style="margin-top:0;">Krzywa temperatury i grzania</h3>
-  <canvas id="curveChart" height="90"></canvas>
+  <h3 style="margin-top:0;">Profil temperatury</h3>
+  <canvas id="tempChart" height="90"></canvas>
 </div>
+
+<div class="card">
+  <h3 style="margin-top:0;">Sterowanie piecem (poziomy grzania)</h3>
+  <canvas id="controlChart" height="90"></canvas>
+</div>
+<div id="chartTooltip" style="display:none; position:fixed; z-index:60; background:#2b2015; color:#f3ece0; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.5; pointer-events:none; white-space:nowrap; box-shadow:0 2px 10px rgba(0,0,0,0.3);"></div>
 
 <div class="card manual-form">
   <h3 style="margin-top:0;">Dane ręczne</h3>
@@ -149,72 +155,294 @@
 </div>
 
 <script>
-async function loadChart() {
-  const resp = await fetch("{{ url_for('roast_curve', prfl_m_cd=r['prfl_m_cd']) }}");
-  const data = await resp.json();
-  const labels = data.temps.map(t => t.rst_time);
-  const internal = data.temps.map(t => t.internal_c_temp);
-  const tower = data.temps.map(t => t.tower_drum_c_temp);
-  const hotair = data.temps.map(t => t.hot_air_c_temp);
+// ---------------------------------------------------------------------------
+// Two synced charts (temperature + heat-source levels) sharing one time axis,
+// one set of roasting-milestone markers (turning point / 1st+2nd crack / release,
+// taken straight from Boost's own reported roasting-timeline fields -- never
+// re-derived from the curve, since Boost's own operator-confirmed values are
+// the authoritative source), and one combined hover tooltip.
+// ---------------------------------------------------------------------------
+const MILESTONE_DEFS = [
+  { key: 'tp', label: 'Turning point', time: {{ (r['tp_time'] if r['tp_time'] is not none else None)|tojson }}, color: '#2f6e4a' },
+  { key: 'fc', label: '1st Crack', time: {{ (r['first_crk_time'] if r['first_crk_time'] is not none else None)|tojson }}, color: '#c9792b' },
+  { key: 'sc', label: '2nd Crack', time: {{ (r['second_crk_time'] if r['second_crk_time'] is not none else None)|tojson }}, color: '#8a2f2a' },
+  { key: 'rl', label: 'Release', time: {{ (r['dschg_time'] if r['dschg_time'] is not none else None)|tojson }}, color: '#444' },
+].filter(m => m.time !== null && m.time !== undefined);
 
-  const canvas = document.getElementById('curveChart');
-  const ctx = canvas.getContext('2d');
-  canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = 320;
+function mmss(sec) {
+  if (sec === null || sec === undefined || isNaN(sec)) return '—';
+  sec = Math.round(sec);
+  const sign = sec < 0 ? '-' : '';
+  sec = Math.abs(sec);
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return sign + m + ':' + String(s).padStart(2, '0');
+}
 
-  const allVals = internal.concat(tower, hotair).filter(v => v != null);
-  const minV = Math.min(...allVals, 0);
-  const maxV = Math.max(...allVals, 100);
-  const padL = 50, padB = 30, padT = 10, padR = 10;
+function fmtVal(v, digits) {
+  return (v === null || v === undefined) ? '—' : v.toFixed(digits === undefined ? 1 : digits);
+}
+
+let CHART_POINTS = [];
+let CHART_MILESTONES = [];
+
+function nearestIndexByTime(points, targetT) {
+  let best = 0, bestDiff = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const d = Math.abs(points[i].t - targetT);
+    if (d < bestDiff) { bestDiff = d; best = i; }
+  }
+  return best;
+}
+
+// Shared geometry: both canvases use the SAME padding/x-scale so a given pixel
+// column means the same moment in time on both charts and in the tooltip.
+function chartGeometry(canvas, pointCount) {
+  const padL = 50, padB = 28, padT = 56, padR = 14;
   const w = canvas.width - padL - padR;
   const h = canvas.height - padT - padB;
+  return {
+    padL, padB, padT, padR, w, h,
+    x: (i) => padL + (pointCount <= 1 ? 0 : (i / (pointCount - 1)) * w),
+  };
+}
 
-  function x(i) { return padL + (i / (labels.length - 1)) * w; }
-  function y(v) { return padT + h - ((v - minV) / (maxV - minV)) * h; }
-
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  // axes
+function drawTimeAxis(ctx, geom, points) {
+  const { padL, padT, padB, w, h } = geom;
   ctx.strokeStyle = '#ccc';
   ctx.beginPath();
   ctx.moveTo(padL, padT); ctx.lineTo(padL, padT + h); ctx.lineTo(padL + w, padT + h);
   ctx.stroke();
   ctx.fillStyle = '#776a5a';
   ctx.font = '11px sans-serif';
-  for (let i = 0; i <= 5; i++) {
-    const v = minV + (maxV - minV) * i / 5;
-    const yy = y(v);
-    ctx.fillText(v.toFixed(0), 4, yy + 4);
-    ctx.strokeStyle = '#eee';
-    ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + w, yy); ctx.stroke();
+  ctx.textAlign = 'center';
+  const tickCount = Math.min(8, points.length);
+  for (let k = 0; k <= tickCount; k++) {
+    const i = Math.round((k / tickCount) * (points.length - 1));
+    if (i < 0 || i >= points.length) continue;
+    const xx = geom.x(i);
+    ctx.fillText(mmss(points[i].t), xx, padT + h + 18);
   }
+  ctx.textAlign = 'left';
+}
 
-  function drawLine(series, color) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+const MILESTONE_SHORT = { tp: 'TP', fc: '1C', sc: '2C', rl: 'Out' };
+
+function drawMilestones(ctx, geom, points, milestones) {
+  const items = milestones.map((m) => ({ ...m, x: geom.x(nearestIndexByTime(points, m.time)) }));
+  items.sort((a, b) => a.x - b.x);
+  const rowHeight = 13;
+  const lastXInRow = [];
+  items.forEach((m) => {
+    let row = 0;
+    while (lastXInRow[row] !== undefined && (m.x - lastXInRow[row]) < 58) row++;
+    lastXInRow[row] = m.x;
+    m.row = row;
+  });
+
+  items.forEach((m) => {
+    ctx.save();
+    ctx.strokeStyle = m.color;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
     ctx.beginPath();
-    let started = false;
-    series.forEach((v, i) => {
-      if (v == null) return;
-      const px = x(i), py = y(v);
-      if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
-    });
+    ctx.moveTo(m.x, geom.padT);
+    ctx.lineTo(m.x, geom.padT + geom.h);
     ctx.stroke();
-  }
-  drawLine(internal, '#c9792b');
-  drawLine(tower, '#6f4e37');
-  drawLine(hotair, '#2f6b8f');
+    ctx.setLineDash([]);
+    ctx.fillStyle = m.color;
+    ctx.font = 'bold 10px sans-serif';
+    const label = (MILESTONE_SHORT[m.key] || m.label) + ' ' + mmss(m.time);
+    const textW = ctx.measureText(label).width;
+    let drawX = m.x;
+    const leftBound = geom.padL + textW / 2 + 2;
+    const rightBound = geom.padL + geom.w - textW / 2 - 2;
+    if (drawX < leftBound) drawX = leftBound;
+    if (drawX > rightBound) drawX = rightBound;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, drawX, geom.padT - 8 - m.row * rowHeight);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  });
+}
 
-  // legend
-  const legend = [['Internal', '#c9792b'], ['Tower/Drum', '#6f4e37'], ['Hot Air', '#2f6b8f']];
-  legend.forEach(([name, color], i) => {
-    const lx = padL + 10 + i * 140, ly = 16;
+function drawSeriesLine(ctx, geom, points, key, color, minV, maxV) {
+  const y = (v) => geom.padT + geom.h - ((v - minV) / (maxV - minV || 1)) * geom.h;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let started = false;
+  points.forEach((p, i) => {
+    const v = p[key];
+    if (v === null || v === undefined) { started = false; return; }
+    const px = geom.x(i), py = y(v);
+    if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
+  });
+  ctx.stroke();
+}
+
+function drawLegend(ctx, geom, entries) {
+  entries.forEach(([name, color], i) => {
+    const lx = geom.padL + 6 + i * 125, ly = 14;
     ctx.fillStyle = color;
     ctx.fillRect(lx, ly - 8, 10, 10);
     ctx.fillStyle = '#2b2015';
+    ctx.font = '11px sans-serif';
     ctx.fillText(name, lx + 14, ly);
   });
 }
-loadChart();
+
+function drawTempChart(points, milestones) {
+  const canvas = document.getElementById('tempChart');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.parentElement.clientWidth;
+  canvas.height = 320;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!points.length) {
+    ctx.fillStyle = '#9a8b73';
+    ctx.font = '13px sans-serif';
+    ctx.fillText('Brak szczegółowych danych temperatury dla tego wypału.', 20, 40);
+    return;
+  }
+  const geom = chartGeometry(canvas, points.length);
+  const allVals = points.flatMap(p => [p.internal, p.tower, p.hotair]).filter(v => v != null);
+  const minV = Math.min(...allVals, 0);
+  const maxV = Math.max(...allVals, 100);
+
+  // light horizontal grid + °C labels
+  ctx.fillStyle = '#776a5a';
+  ctx.font = '11px sans-serif';
+  for (let i = 0; i <= 5; i++) {
+    const v = minV + (maxV - minV) * i / 5;
+    const yy = geom.padT + geom.h - (i / 5) * geom.h;
+    ctx.fillText(v.toFixed(0) + '°C', 2, yy + 4);
+    ctx.strokeStyle = '#f0ece3';
+    ctx.beginPath(); ctx.moveTo(geom.padL, yy); ctx.lineTo(geom.padL + geom.w, yy); ctx.stroke();
+  }
+  drawTimeAxis(ctx, geom, points);
+  drawSeriesLine(ctx, geom, points, 'internal', '#c9792b', minV, maxV);
+  drawSeriesLine(ctx, geom, points, 'hotair', '#2f6b8f', minV, maxV);
+  drawSeriesLine(ctx, geom, points, 'tower', '#6f4e37', minV, maxV);
+  drawMilestones(ctx, geom, points, milestones);
+  drawLegend(ctx, geom, [['Internal (BT)', '#c9792b'], ['Hot Air', '#2f6b8f'], ['Tower/Drum', '#6f4e37']]);
+}
+
+function drawControlChart(points, milestones) {
+  const canvas = document.getElementById('controlChart');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.parentElement.clientWidth;
+  canvas.height = 220;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!points.length) {
+    ctx.fillStyle = '#9a8b73';
+    ctx.font = '13px sans-serif';
+    ctx.fillText('Brak szczegółowych danych sterowania dla tego wypału.', 20, 40);
+    return;
+  }
+  const geom = chartGeometry(canvas, points.length);
+  const seriesDefs = [
+    ['hot_air_lvl', '#c0392b', 'Hot Air'],
+    ['hlgn_lvl', '#d4a017', 'Halogen'],
+    ['band_lvl', '#7d3c98', 'Band'],
+    ['agt_lvl', '#16a085', 'Agitator'],
+    ['blower_lvl', '#2f6b8f', 'Blower'],
+  ].filter(([key]) => points.some(p => p[key] != null));
+
+  if (!seriesDefs.length) {
+    ctx.fillStyle = '#9a8b73';
+    ctx.font = '13px sans-serif';
+    ctx.fillText('Brak zarejestrowanych poziomów grzania dla tego wypału.', 20, 40);
+    return;
+  }
+
+  const allVals = points.flatMap(p => seriesDefs.map(([key]) => p[key])).filter(v => v != null);
+  const minV = Math.min(...allVals, 0);
+  const maxV = Math.max(...allVals, 10);
+
+  ctx.fillStyle = '#776a5a';
+  ctx.font = '11px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const v = minV + (maxV - minV) * i / 4;
+    const yy = geom.padT + geom.h - (i / 4) * geom.h;
+    ctx.fillText(v.toFixed(0), 10, yy + 4);
+    ctx.strokeStyle = '#f0ece3';
+    ctx.beginPath(); ctx.moveTo(geom.padL, yy); ctx.lineTo(geom.padL + geom.w, yy); ctx.stroke();
+  }
+  drawTimeAxis(ctx, geom, points);
+  seriesDefs.forEach(([key, color]) => drawSeriesLine(ctx, geom, points, key, color, minV, maxV));
+  drawMilestones(ctx, geom, points, milestones, geom.padT + 16);
+  drawLegend(ctx, geom, seriesDefs.map(([, color, name]) => [name, color]));
+}
+
+function setupChartHover() {
+  const tooltip = document.getElementById('chartTooltip');
+  const charts = ['tempChart', 'controlChart'].map(id => document.getElementById(id));
+
+  function handleMove(e) {
+    if (!CHART_POINTS.length) return;
+    const canvas = e.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const geom = chartGeometry(canvas, CHART_POINTS.length);
+    const rel = (mx - geom.padL) / (geom.w || 1);
+    let idx = Math.round(rel * (CHART_POINTS.length - 1));
+    idx = Math.max(0, Math.min(CHART_POINTS.length - 1, idx));
+    const p = CHART_POINTS[idx];
+
+    tooltip.innerHTML =
+      '<strong>Czas: ' + mmss(p.t) + '</strong><br>' +
+      'Internal (BT): ' + fmtVal(p.internal) + '°C<br>' +
+      'Hot Air: ' + fmtVal(p.hotair) + '°C<br>' +
+      'Tower/Drum: ' + fmtVal(p.tower) + '°C<br>' +
+      '<span style="color:#cbbfa9;">— grzanie —</span><br>' +
+      'Hot Air lvl: ' + fmtVal(p.hot_air_lvl, 0) + ' · Halogen: ' + fmtVal(p.hlgn_lvl, 0) + '<br>' +
+      'Band: ' + fmtVal(p.band_lvl, 0) + ' · Agitator: ' + fmtVal(p.agt_lvl, 0) + ' · Blower: ' + fmtVal(p.blower_lvl, 0);
+
+    tooltip.style.display = 'block';
+    let left = e.clientX + 14, top = e.clientY + 14;
+    const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
+    if (left + tw > window.innerWidth - 10) left = e.clientX - tw - 14;
+    if (top + th > window.innerHeight - 10) top = e.clientY - th - 14;
+    tooltip.style.left = left + 'px';
+    tooltip.style.top = top + 'px';
+
+    // crosshair on whichever chart is being hovered
+    const ctx = canvas.getContext('2d');
+    const redraw = canvas.id === 'tempChart' ? drawTempChart : drawControlChart;
+    redraw(CHART_POINTS, CHART_MILESTONES);
+    const xx = geom.x(idx);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(43,32,21,0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xx, geom.padT); ctx.lineTo(xx, geom.padT + geom.h);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function handleLeave() {
+    tooltip.style.display = 'none';
+    drawTempChart(CHART_POINTS, CHART_MILESTONES);
+    drawControlChart(CHART_POINTS, CHART_MILESTONES);
+  }
+
+  charts.forEach((canvas) => {
+    if (!canvas) return;
+    canvas.addEventListener('mousemove', handleMove);
+    canvas.addEventListener('mouseleave', handleLeave);
+  });
+}
+
+async function loadCharts() {
+  const resp = await fetch("{{ url_for('roast_curve', prfl_m_cd=r['prfl_m_cd']) }}");
+  const data = await resp.json();
+  CHART_POINTS = data.points || [];
+  CHART_MILESTONES = MILESTONE_DEFS;
+  drawTempChart(CHART_POINTS, CHART_MILESTONES);
+  drawControlChart(CHART_POINTS, CHART_MILESTONES);
+  setupChartHover();
+}
+loadCharts();
 
 function agtronToColor(v) {
   if (v === null || v === undefined || isNaN(v)) return null;
