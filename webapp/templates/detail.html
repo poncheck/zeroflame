@@ -288,8 +288,14 @@ function drawMilestones(ctx, geom, points, milestones) {
   });
 }
 
-function drawSeriesLine(ctx, geom, points, key, color, minV, maxV) {
+function drawSeriesLine(ctx, geom, points, key, color, minV, maxV, clip) {
   const y = (v) => geom.padT + geom.h - ((v - minV) / (maxV - minV || 1)) * geom.h;
+  if (clip) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(geom.padL, geom.padT, geom.w, geom.h);
+    ctx.clip();
+  }
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -301,6 +307,7 @@ function drawSeriesLine(ctx, geom, points, key, color, minV, maxV) {
     if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); }
   });
   ctx.stroke();
+  if (clip) ctx.restore();
 }
 
 function drawLegend(ctx, geom, entries) {
@@ -395,10 +402,16 @@ function drawRorChart(points, milestones) {
     ctx.fillText('Brak danych do wyliczenia RoR dla tego wypału.', 20, 40);
     return;
   }
-  const [minRor, maxRor] = autoRange(rorVals);
+  // RoR axis is fixed to a 0-floor per Marcin's request (only the positive,
+  // actually-meaningful range) -- NOT autoRange()'s natural negative floor.
+  // The brief negative dip right after charge (BT still falling toward
+  // turning point) still exists in the data/tooltip, it's just clipped off
+  // the bottom of this chart rather than stretching the axis to show it.
+  const posMax = Math.max(...rorVals, 0);
+  const minRor = 0, maxRor = posMax > 0 ? posMax * 1.08 : 10;
   drawYAxis(ctx, geom, minRor, maxRor, 'left', '#8e6b8f', true, '°C/min');
   drawTimeAxis(ctx, geom, points);
-  drawSeriesLine(ctx, geom, points, 'ror', '#8e6b8f', minRor, maxRor);
+  drawSeriesLine(ctx, geom, points, 'ror', '#8e6b8f', minRor, maxRor, true);
   drawMilestones(ctx, geom, points, milestones);
   drawLegend(ctx, geom, [['RoR (Internal, 30s)', '#8e6b8f']]);
 }
