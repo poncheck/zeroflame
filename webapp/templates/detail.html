@@ -197,13 +197,31 @@ function nearestIndexByTime(points, targetT) {
 // Shared geometry: both canvases use the SAME padding/x-scale so a given pixel
 // column means the same moment in time on both charts and in the tooltip.
 function chartGeometry(canvas, pointCount) {
-  const padL = 50, padB = 28, padT = 56, padR = 14;
+  const padL = 50, padB = 28, padT = 56, padR = 54;
   const w = canvas.width - padL - padR;
   const h = canvas.height - padT - padB;
   return {
     padL, padB, padT, padR, w, h,
     x: (i) => padL + (pointCount <= 1 ? 0 : (i / (pointCount - 1)) * w),
   };
+}
+
+function drawYAxis(ctx, geom, minV, maxV, side, color, withGrid) {
+  const steps = 5;
+  ctx.fillStyle = color;
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = side === 'left' ? 'right' : 'left';
+  for (let i = 0; i <= steps; i++) {
+    const v = minV + (maxV - minV) * i / steps;
+    const yy = geom.padT + geom.h - (i / steps) * geom.h;
+    const tx = side === 'left' ? geom.padL - 6 : geom.padL + geom.w + 6;
+    ctx.fillText(v.toFixed(0) + '°C', tx, yy + 4);
+    if (withGrid) {
+      ctx.strokeStyle = '#f0ece3';
+      ctx.beginPath(); ctx.moveTo(geom.padL, yy); ctx.lineTo(geom.padL + geom.w, yy); ctx.stroke();
+    }
+  }
+  ctx.textAlign = 'left';
 }
 
 function drawTimeAxis(ctx, geom, points) {
@@ -304,26 +322,26 @@ function drawTempChart(points, milestones) {
     return;
   }
   const geom = chartGeometry(canvas, points.length);
-  const allVals = points.flatMap(p => [p.internal, p.tower, p.hotair]).filter(v => v != null);
-  const minV = Math.min(...allVals, 0);
-  const maxV = Math.max(...allVals, 100);
 
-  // light horizontal grid + °C labels
-  ctx.fillStyle = '#776a5a';
-  ctx.font = '11px sans-serif';
-  for (let i = 0; i <= 5; i++) {
-    const v = minV + (maxV - minV) * i / 5;
-    const yy = geom.padT + geom.h - (i / 5) * geom.h;
-    ctx.fillText(v.toFixed(0) + '°C', 2, yy + 4);
-    ctx.strokeStyle = '#f0ece3';
-    ctx.beginPath(); ctx.moveTo(geom.padL, yy); ctx.lineTo(geom.padL + geom.w, yy); ctx.stroke();
-  }
+  // Internal (BT) + Tower/Drum share the LEFT axis -- these sit in a similar,
+  // roast-relevant range. Hot Air runs much hotter (easily 2-3x higher) and on
+  // a shared axis flattens Internal's real signal into a thin band at the
+  // bottom, so it gets its OWN right-hand axis/scale instead.
+  const leftVals = points.flatMap(p => [p.internal, p.tower]).filter(v => v != null);
+  const minLeft = Math.min(...leftVals, 0);
+  const maxLeft = Math.max(...leftVals, 100);
+  const hotVals = points.map(p => p.hotair).filter(v => v != null);
+  const minHot = hotVals.length ? Math.min(...hotVals, 0) : 0;
+  const maxHot = hotVals.length ? Math.max(...hotVals, 100) : 100;
+
+  drawYAxis(ctx, geom, minLeft, maxLeft, 'left', '#776a5a', true);
+  if (hotVals.length) drawYAxis(ctx, geom, minHot, maxHot, 'right', '#2f6b8f', false);
   drawTimeAxis(ctx, geom, points);
-  drawSeriesLine(ctx, geom, points, 'internal', '#c9792b', minV, maxV);
-  drawSeriesLine(ctx, geom, points, 'hotair', '#2f6b8f', minV, maxV);
-  drawSeriesLine(ctx, geom, points, 'tower', '#6f4e37', minV, maxV);
+  drawSeriesLine(ctx, geom, points, 'internal', '#c9792b', minLeft, maxLeft);
+  drawSeriesLine(ctx, geom, points, 'tower', '#6f4e37', minLeft, maxLeft);
+  if (hotVals.length) drawSeriesLine(ctx, geom, points, 'hotair', '#2f6b8f', minHot, maxHot);
   drawMilestones(ctx, geom, points, milestones);
-  drawLegend(ctx, geom, [['Internal (BT)', '#c9792b'], ['Hot Air', '#2f6b8f'], ['Tower/Drum', '#6f4e37']]);
+  drawLegend(ctx, geom, [['Internal (BT)', '#c9792b'], ['Tower/Drum', '#6f4e37'], ['Hot Air (prawa oś)', '#2f6b8f']]);
 }
 
 function drawControlChart(points, milestones) {
