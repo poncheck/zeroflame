@@ -86,6 +86,11 @@
 </div>
 
 <div class="card">
+  <h3 style="margin-top:0;">RoR (szybkość wzrostu temperatury)</h3>
+  <canvas id="rorChart" height="90"></canvas>
+</div>
+
+<div class="card">
   <h3 style="margin-top:0;">Sterowanie piecem (poziomy grzania)</h3>
   <canvas id="controlChart" height="90"></canvas>
 </div>
@@ -370,11 +375,39 @@ function computeROR(points, windowSec) {
   }
 }
 
+function drawRorChart(points, milestones) {
+  const canvas = document.getElementById('rorChart');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.parentElement.clientWidth;
+  canvas.height = 220;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!points.length) {
+    ctx.fillStyle = '#9a8b73';
+    ctx.font = '13px sans-serif';
+    ctx.fillText('Brak szczegółowych danych do wyliczenia RoR dla tego wypału.', 20, 40);
+    return;
+  }
+  const geom = chartGeometry(canvas, points.length);
+  const rorVals = points.map(p => p.ror).filter(v => v != null);
+  if (!rorVals.length) {
+    ctx.fillStyle = '#9a8b73';
+    ctx.font = '13px sans-serif';
+    ctx.fillText('Brak danych do wyliczenia RoR dla tego wypału.', 20, 40);
+    return;
+  }
+  const [minRor, maxRor] = autoRange(rorVals);
+  drawYAxis(ctx, geom, minRor, maxRor, 'left', '#8e6b8f', true, '°C/min');
+  drawTimeAxis(ctx, geom, points);
+  drawSeriesLine(ctx, geom, points, 'ror', '#8e6b8f', minRor, maxRor);
+  drawMilestones(ctx, geom, points, milestones);
+  drawLegend(ctx, geom, [['RoR (Internal, 30s)', '#8e6b8f']]);
+}
+
 function drawControlChart(points, milestones) {
   const canvas = document.getElementById('controlChart');
   const ctx = canvas.getContext('2d');
   canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = 260;
+  canvas.height = 220;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!points.length) {
     ctx.fillStyle = '#9a8b73';
@@ -391,36 +424,29 @@ function drawControlChart(points, milestones) {
     ['blower_lvl', '#2f6b8f', 'Blower'],
   ].filter(([key]) => points.some(p => p[key] != null));
 
-  // Heat-source levels are a fixed physical 0-10 power scale -- RIGHT axis,
-  // never auto-scaled (0 and 10 are meaningful bounds of the hardware, not
-  // just the range of this one roast). RoR (°C/min, derived from Internal)
-  // gets the LEFT axis, auto-scaled to its real range like the temp chart.
-  const rorVals = points.map(p => p.ror).filter(v => v != null);
-  const [minRor, maxRor] = autoRange(rorVals);
-  const rightMin = 0, rightMax = 10;
-
-  drawYAxis(ctx, geom, minRor, maxRor, 'left', '#8e6b8f', true, '°C/min');
-  if (seriesDefs.length) drawYAxis(ctx, geom, rightMin, rightMax, 'right', '#776a5a', false, '');
-  drawTimeAxis(ctx, geom, points);
-  if (rorVals.length) drawSeriesLine(ctx, geom, points, 'ror', '#8e6b8f', minRor, maxRor);
-  seriesDefs.forEach(([key, color]) => drawSeriesLine(ctx, geom, points, key, color, rightMin, rightMax));
-  drawMilestones(ctx, geom, points, milestones);
-
-  const legendEntries = [['RoR (lewa oś)', '#8e6b8f']].concat(
-    seriesDefs.map(([, color, name]) => [name + ' (prawa oś)', color])
-  );
-  drawLegend(ctx, geom, legendEntries);
-
-  if (!seriesDefs.length && !rorVals.length) {
+  if (!seriesDefs.length) {
     ctx.fillStyle = '#9a8b73';
     ctx.font = '13px sans-serif';
-    ctx.fillText('Brak zarejestrowanych poziomów grzania ani RoR dla tego wypału.', 20, 80);
+    ctx.fillText('Brak zarejestrowanych poziomów grzania dla tego wypału.', 20, 40);
+    return;
   }
+
+  // Heat-source levels are a fixed physical 0-10 power scale -- never
+  // auto-scaled, 0/10 are meaningful bounds of the hardware, not just the
+  // range of this one roast.
+  const minV = 0, maxV = 10;
+  drawYAxis(ctx, geom, minV, maxV, 'left', '#776a5a', true, '');
+  drawTimeAxis(ctx, geom, points);
+  seriesDefs.forEach(([key, color]) => drawSeriesLine(ctx, geom, points, key, color, minV, maxV));
+  drawMilestones(ctx, geom, points, milestones);
+  drawLegend(ctx, geom, seriesDefs.map(([, color, name]) => [name, color]));
 }
 
 function setupChartHover() {
   const tooltip = document.getElementById('chartTooltip');
-  const charts = ['tempChart', 'controlChart'].map(id => document.getElementById(id));
+  const chartIds = ['tempChart', 'rorChart', 'controlChart'];
+  const charts = chartIds.map(id => document.getElementById(id));
+  const redrawFns = { tempChart: drawTempChart, rorChart: drawRorChart, controlChart: drawControlChart };
 
   function handleMove(e) {
     if (!CHART_POINTS.length) return;
@@ -451,24 +477,32 @@ function setupChartHover() {
     tooltip.style.left = left + 'px';
     tooltip.style.top = top + 'px';
 
-    // crosshair on whichever chart is being hovered
-    const ctx = canvas.getContext('2d');
-    const redraw = canvas.id === 'tempChart' ? drawTempChart : drawControlChart;
-    redraw(CHART_POINTS, CHART_MILESTONES);
-    const xx = geom.x(idx);
-    ctx.save();
-    ctx.strokeStyle = 'rgba(43,32,21,0.45)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(xx, geom.padT); ctx.lineTo(xx, geom.padT + geom.h);
-    ctx.stroke();
-    ctx.restore();
+    // crosshair at the SAME time/index on ALL three charts, not just the one
+    // being hovered -- redraw each, then draw its own crosshair at its own
+    // geometry's x(idx) (each canvas shares the same point array/x-scale).
+    charts.forEach((c) => {
+      if (!c) return;
+      const fn = redrawFns[c.id];
+      fn(CHART_POINTS, CHART_MILESTONES);
+      const cGeom = chartGeometry(c, CHART_POINTS.length);
+      const cx = c.getContext('2d');
+      cx.save();
+      cx.strokeStyle = 'rgba(43,32,21,0.45)';
+      cx.lineWidth = 1;
+      cx.beginPath();
+      cx.moveTo(cGeom.x(idx), cGeom.padT);
+      cx.lineTo(cGeom.x(idx), cGeom.padT + cGeom.h);
+      cx.stroke();
+      cx.restore();
+    });
   }
 
   function handleLeave() {
     tooltip.style.display = 'none';
-    drawTempChart(CHART_POINTS, CHART_MILESTONES);
-    drawControlChart(CHART_POINTS, CHART_MILESTONES);
+    charts.forEach((c) => {
+      if (!c) return;
+      redrawFns[c.id](CHART_POINTS, CHART_MILESTONES);
+    });
   }
 
   charts.forEach((canvas) => {
@@ -485,6 +519,7 @@ async function loadCharts() {
   computeROR(CHART_POINTS, 30); // 30s sliding window on Internal (BT), scaled to °C/min
   CHART_MILESTONES = MILESTONE_DEFS;
   drawTempChart(CHART_POINTS, CHART_MILESTONES);
+  drawRorChart(CHART_POINTS, CHART_MILESTONES);
   drawControlChart(CHART_POINTS, CHART_MILESTONES);
   setupChartHover();
 }
