@@ -26,15 +26,29 @@ Bluetooth, directly in the browser (no extra hardware needed).
   breakdown (drying/yellowing/development), full temperature & heat-control
   curves, per-second resolution.
 - **Web dashboard** (`/`, `/roasts`, `/roast/<id>`) — searchable/sortable
-  roast list, detail page with temperature chart, inline quick-edit popup
-  for color/weight.
+  roast list, detail page with two synced charts (temperature profile with
+  turning point/crack/release markers, plus heat-source control levels —
+  each auto-scaled to its own real data range, Hot Air on its own right-hand
+  axis since it runs far hotter than Internal/Tower), a combined hover
+  tooltip across both charts, and an inline quick-edit popup for
+  color/weight. The green-bean assigned to a roast can be corrected
+  after the fact (with inventory stock automatically repointed).
 - **Bean color widget** — circular gradient visualization of whole vs.
   ground bean Agtron color (shows roast depth/evenness at a glance).
 - **DiFluid Omni Bluetooth integration** — connect directly from Chrome
   (Web Bluetooth API) to measure Agtron color and auto-fill the form; no
   ESP32 bridge or server-side component required.
-- **Green bean inventory** — stock levels, tags, batches, moisture
-  readings, auto-synced usage from roasts.
+- **Green bean inventory** — stock levels, tags, moisture readings,
+  auto-synced usage from roasts, and a "⟳ Synchronizuj z Boost" button
+  that pulls in any new bean Boost's catalog knows about and reconciles
+  every existing bean's stock against it on demand (manual, not a
+  background cron, so a correction only happens when someone chooses it).
+  A '✎ koryguj' control on each bean's own page handles one-off manual
+  corrections through the same underlying mechanism.
+- **Batches (Partie) & batch labels** — record a finished batch (bean,
+  date, weight, przelew/espresso) for any date, seedable in bulk from
+  checkboxes on the roasts list, with a printable 100×150mm PDF label per
+  batch showing the bean's full origin (country/region/processing/variety).
 - **Cupping module** (`/cupping`) — multi-roast comparison sessions: score
   several coffees side by side in one form, side-by-side comparison view,
   pick roasts straight from the roast list via checkboxes.
@@ -50,6 +64,18 @@ Short, ordered task list distilled from [ROADMAP.md](ROADMAP.md) — this is
 roughly the order we're planning to tackle things in (see the roadmap for
 full details on each item):
 
+- ✅ **Roast temperature chart overhaul** — two synced charts (temp profile
+      w/ turning point/crack/release markers + heat-source levels), dual
+      y-axis auto-scaling, combined hover tooltip — replaces Boost's own
+      harder-to-read profile graph.
+- ✅ **Green bean inventory sync with Boost** — manual "⟳ Synchronizuj"
+      button adds new beans and reconciles existing stock against Boost's
+      live catalog; same mechanism powers the manual '✎ koryguj' correction.
+- ✅ **Batches (Partie) module & batch label printing** — record/print a
+      100×150mm label per roasted batch, with full bean origin info.
+- ✅ **Edit bean/lot after roasting** — fix a wrong/missing bean
+      assignment from the roast detail page, with inventory
+      stock-movement correction.
 - ✅ **User accounts, roles & permissions** — self-service password
       change, admin user-management panel, role-based permissions
       (admin/roaster/viewer).
@@ -64,16 +90,11 @@ full details on each item):
       behind the reverse proxy (currently running in production with the
       dev-server warning).
 - [ ] **Automated backups** on the production host (cron + rotation).
-- [ ] **Edit bean/lot after roasting** — fix a wrong/missing bean
-      assignment from the roast detail page, with inventory
-      stock-movement correction.
 - [ ] **IKAWA sample roaster import** — import IKAWA test-roast CSV
       exports as sample roasts linked to a green-bean lot (feeds the
       cupping module once it exists).
 - [ ] **GoStock (stock.gopos.io) integration** — sync green-bean inventory
       + push daily production into GoStock bundles.
-- [ ] **Bag/batch label printing** — simple PDF labels per roasted batch,
-      generated at end of day alongside the GoStock production push.
 - [ ] **Multilanguage support** — PL (default) / EN / KO, per-user language
       switch.
 - [ ] CSV/JSON export from the dashboard.

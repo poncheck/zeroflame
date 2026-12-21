@@ -3,7 +3,34 @@
 Working notes on planned features. Nothing here is committed to a specific
 release — this is a backlog to pull from.
 
-## Edit bean/lot after roasting
+## Edit bean/lot after roasting ✅ Done
+
+Shipped as a '✎ zmień' toggle on the roast detail page (not a separate
+admin-only audit-trailed flow like the original draft below assumed).
+
+### What shipped
+
+- Inline toggle on `/roast/<id>` reveals a small form: a dropdown sourced
+  from the green-bean inventory (`beans`), plus the green-bean input
+  weight for that roast — reusing the same show/hide pattern as the
+  quick-edit popup elsewhere in the app, not a separate page.
+- On save, the old bean's stock-movement usage (if any) is removed, the
+  roast's `bean_name`/`grn_bean_amt` are updated, a fresh usage movement
+  is inserted against the new bean, and `recompute_bean_stats()` runs for
+  **both** the old and new bean codes — so neither one is left with a
+  stale/incorrect stock figure.
+- Enforced server-side the same way as every other write route
+  (`role_required("admin","roaster")`) — a viewer can't trigger this even
+  by hitting the endpoint directly.
+
+### Not included in this pass (deferred, not dropped)
+
+- A visible audit trail (who changed it, old value, new value, when) —
+  the original draft called for one; what shipped just applies the
+  change immediately with no history log. Worth adding if more than one
+  person starts making this kind of correction regularly.
+
+### Original draft (superseded by the above, kept for reference)
 
 Currently the green-bean assigned to a roast (`bean_name`/`bean_cd`) comes
 straight from Boost and is effectively fixed — there's no way to fix it
@@ -316,7 +343,42 @@ a small set of roles, each with a defined permission set:
 - Role assignment lives on the `users` table (a `role` column) and is
   only editable from the admin panel above.
 
-## Bag/batch label printing
+## Bag/batch label printing & batches (Partie) module ✅ Done
+
+Shipped as a standalone, manually-triggered module rather than an
+automatic end-of-day "close the day" action tied to a GoStock push (the
+GoStock push itself was never built — see "Not included" below).
+
+### What shipped
+
+- `/batches` ("Partie") — a dedicated page to record a finished batch
+  (bean, date, weight, przelew/espresso type) for **any** date, not
+  gated behind a same-day dashboard chart that may not be showing yet.
+- Bulk seeding: checkboxes on the roasts list (`/roasts`) + a sticky
+  selection bar let you tick several roasts and jump straight into
+  `/batches` pre-filled with the resolved bean + latest date, instead of
+  typing it by hand — same selection mechanism already used for seeding
+  a cupping session.
+- Printable 100×150mm PDF label per batch (ReportLab, Polish-diacritic
+  font bundled) showing the bean name **plus its full origin line**
+  (country · region · processing · variety, gracefully omitting any
+  blank fields) — this was the whole point of replacing a plain
+  bean-name-only label.
+- Whole `/batches` page is blocked outright (403) for the `viewer` role,
+  not just its action buttons — it's a production tool, not a
+  browsing view.
+
+### Not included in this pass (deferred, not dropped)
+
+- The GoStock end-of-day production push described in the original
+  draft below — label printing and the GoStock integration ended up
+  being two separate, independently-useful pieces of work; GoStock sync
+  is still only planned (see the GoPos stock section further down).
+- QR/barcode linking a label back to its roast record or cupping score.
+- A thermal label printer — v1 just needs a PDF sized to a 100×150mm
+  label, printed on whatever hardware is on hand.
+
+### Original draft (superseded by the above, kept for reference)
 
 At the end of each roasting day, generate simple printable labels for
 each roasted batch of a given green bean — one label per batch (or per
@@ -369,6 +431,59 @@ Korean as well, with Polish as default.
   (stronghold.coffee) roast data pulled via the scraper stays in whatever
   language it was entered in (notes field, bean names typed by whoever
   logged the roast) and won't be auto-translated.
+
+## Green bean inventory sync with Boost ✅ Done
+
+Not originally in this roadmap — came up when Marcin noticed a new bean
+Boost assigned a fresh code to (`BS1817`) never appeared in the local
+inventory even though roasts against it were syncing fine.
+
+### What shipped
+
+- `scripts/boost_beans_sync.py` polls Boost's live green-bean catalog
+  and, for every bean it returns: creates any code not yet known
+  locally (seeding its starting stock from Boost), and reconciles
+  **every already-known bean's** stock against Boost's reported amount
+  — not just newly-discovered ones, which is what the original gap
+  actually was (new-bean detection existed, ongoing reconciliation for
+  existing beans didn't).
+- One shared `adjust_bean_stock()` helper is the single place that
+  writes a stock correction (always as an `adjustment` stock_movement
+  for the delta, never a raw overwrite) — used by this sync AND the
+  manual '✎ koryguj' button on a bean's own detail page, so the two
+  can never silently fight each other.
+- **Manual button, not a background cron**: Marcin's settled preference
+  after reconsidering — a "⟳ Synchronizuj z Boost" button on `/inventory`
+  (admin/roaster only) that reports exactly what changed (beans added,
+  per-bean deltas, or "wszystko już zgodne" when nothing needed fixing),
+  rather than a silent hourly job quietly changing numbers he's tracking
+  with no visible moment he chose it.
+
+## Roast temperature chart overhaul ✅ Done
+
+Also not originally in this roadmap — Marcin asked to stop relying on
+Boost's own profile graph (illegible in practice) and have Zeroflame
+render its own, from the per-second detail data already being pulled
+and stored for every roast.
+
+### What shipped
+
+- Split into two synced charts sharing one time axis: "Profil
+  temperatury" (Internal/Hot Air/Tower-Drum) and "Sterowanie piecem"
+  (the 5 heat-source levels, only drawing a series a given roast
+  actually used).
+- Turning point / 1st+2nd crack / release rendered as dashed vertical
+  markers with auto-staggered, edge-clamped labels, taken straight from
+  Boost's own operator-confirmed roasting-timeline fields — never
+  re-derived from the curve.
+- Internal/Tower and Hot Air auto-scale to their **real** data range on
+  **separate** y-axes (Hot Air gets its own right-hand scale) — Hot Air
+  commonly runs 200-450°C vs. Internal's 90-180°C, so sharing one
+  zero-floored axis flattened Internal's actual curve shape into a thin
+  band near the bottom.
+- One shared hover tooltip responds to mousemove on either chart and
+  shows time + all 3 temps + all 5 heat-levels together, with a
+  crosshair on whichever chart triggered it.
 
 ## Other system improvements (backlog, not yet scheduled)
 
