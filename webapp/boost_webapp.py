@@ -497,7 +497,7 @@ def _save_roast_manual_fields(conn, prfl_m_cd, whole, ground, weight, notes):
             (prfl_m_cd, float(ground), "Agtron", now, notes),
         )
     if weight:
-        weight_kg = float(weight) / 1000.0
+        weight_kg = float(weight)
         base_notes = re.sub(r"\s*\|\s*utrata wagi:[^|]*", "", notes).strip()
         loss_note = base_notes
         if grn_bean_amt:
@@ -525,7 +525,7 @@ def roast_quick_edit(prfl_m_cd):
 
     whole = request.form.get("whole_color", "").strip()
     ground = request.form.get("ground_color", "").strip()
-    weight = request.form.get("weight_g", "").strip()
+    weight = request.form.get("weight_kg", "").strip()
     notes = request.form.get("notes", "").strip()
     try:
         _save_roast_manual_fields(conn, prfl_m_cd, whole, ground, weight, notes)
@@ -560,7 +560,7 @@ def roast_detail(prfl_m_cd):
             abort(403)
         whole = request.form.get("whole_color", "").strip()
         ground = request.form.get("ground_color", "").strip()
-        weight = request.form.get("weight_g", "").strip()
+        weight = request.form.get("weight_kg", "").strip()
         notes = request.form.get("notes", "").strip()
         _save_roast_manual_fields(conn, prfl_m_cd, whole, ground, weight, notes)
         conn.close()

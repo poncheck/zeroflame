@@ -99,8 +99,8 @@
     <label>Kolor ziarna zmielonego (Agtron, ~70-120)
       <input type="number" step="0.1" name="ground_color" id="groundColorInput" value="{{ ground_row['color_value'] if ground_row else '' }}" {% if not can_edit %}disabled{% endif %}>
     </label>
-    <label>Waga po wypaleniu (gramy, ~400-550g)
-      <input type="number" step="0.1" name="weight_g" value="{{ (weight_row['weight_kg'] * 1000) if weight_row else '' }}" {% if not can_edit %}disabled{% endif %}>
+    <label>Waga po wypaleniu (kg, ~0.400-0.550kg)
+      <input type="number" step="0.001" name="weight_kg" value="{{ weight_row['weight_kg'] if weight_row else '' }}" {% if not can_edit %}disabled{% endif %}>
     </label>
     <label>Notatki
       <input type="text" name="notes" value="{{ weight_row['notes'] if weight_row else (whole_row['notes'] if whole_row else '') }}" {% if not can_edit %}disabled{% endif %}>
