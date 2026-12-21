@@ -206,7 +206,7 @@ function chartGeometry(canvas, pointCount) {
   };
 }
 
-function drawYAxis(ctx, geom, minV, maxV, side, color, withGrid) {
+function drawYAxis(ctx, geom, minV, maxV, side, color, withGrid, unit) {
   const steps = 5;
   ctx.fillStyle = color;
   ctx.font = '11px sans-serif';
@@ -215,7 +215,7 @@ function drawYAxis(ctx, geom, minV, maxV, side, color, withGrid) {
     const v = minV + (maxV - minV) * i / steps;
     const yy = geom.padT + geom.h - (i / steps) * geom.h;
     const tx = side === 'left' ? geom.padL - 6 : geom.padL + geom.w + 6;
-    ctx.fillText(v.toFixed(0) + '°C', tx, yy + 4);
+    ctx.fillText(v.toFixed(0) + (unit === undefined ? '°C' : unit), tx, yy + 4);
     if (withGrid) {
       ctx.strokeStyle = '#f0ece3';
       ctx.beginPath(); ctx.moveTo(geom.padL, yy); ctx.lineTo(geom.padL + geom.w, yy); ctx.stroke();
@@ -354,11 +354,27 @@ function drawTempChart(points, milestones) {
   drawLegend(ctx, geom, [['Internal (BT)', '#c9792b'], ['Tower/Drum', '#6f4e37'], ['Hot Air (prawa oś)', '#2f6b8f']]);
 }
 
+function computeROR(points, windowSec) {
+  // Rate of Rise on Internal (BT), expressed in °C/min, using a sliding
+  // ~windowSec lookback (two-pointer, O(n) total, robust to any gaps in
+  // rst_time rather than assuming index i-windowSec lines up exactly).
+  let j = 0;
+  for (let i = 0; i < points.length; i++) {
+    const targetT = points[i].t - windowSec;
+    while (j < i && points[j + 1].t <= targetT) j++;
+    const cur = points[i].internal, prev = points[j].internal;
+    const dt = points[i].t - points[j].t;
+    points[i].ror = (cur != null && prev != null && dt >= windowSec * 0.5)
+      ? (cur - prev) / dt * 60
+      : null;
+  }
+}
+
 function drawControlChart(points, milestones) {
   const canvas = document.getElementById('controlChart');
   const ctx = canvas.getContext('2d');
   canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = 220;
+  canvas.height = 260;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!points.length) {
     ctx.fillStyle = '#9a8b73';
@@ -375,30 +391,31 @@ function drawControlChart(points, milestones) {
     ['blower_lvl', '#2f6b8f', 'Blower'],
   ].filter(([key]) => points.some(p => p[key] != null));
 
-  if (!seriesDefs.length) {
+  // Heat-source levels are a fixed physical 0-10 power scale -- RIGHT axis,
+  // never auto-scaled (0 and 10 are meaningful bounds of the hardware, not
+  // just the range of this one roast). RoR (°C/min, derived from Internal)
+  // gets the LEFT axis, auto-scaled to its real range like the temp chart.
+  const rorVals = points.map(p => p.ror).filter(v => v != null);
+  const [minRor, maxRor] = autoRange(rorVals);
+  const rightMin = 0, rightMax = 10;
+
+  drawYAxis(ctx, geom, minRor, maxRor, 'left', '#8e6b8f', true, '°C/min');
+  if (seriesDefs.length) drawYAxis(ctx, geom, rightMin, rightMax, 'right', '#776a5a', false, '');
+  drawTimeAxis(ctx, geom, points);
+  if (rorVals.length) drawSeriesLine(ctx, geom, points, 'ror', '#8e6b8f', minRor, maxRor);
+  seriesDefs.forEach(([key, color]) => drawSeriesLine(ctx, geom, points, key, color, rightMin, rightMax));
+  drawMilestones(ctx, geom, points, milestones);
+
+  const legendEntries = [['RoR (lewa oś)', '#8e6b8f']].concat(
+    seriesDefs.map(([, color, name]) => [name + ' (prawa oś)', color])
+  );
+  drawLegend(ctx, geom, legendEntries);
+
+  if (!seriesDefs.length && !rorVals.length) {
     ctx.fillStyle = '#9a8b73';
     ctx.font = '13px sans-serif';
-    ctx.fillText('Brak zarejestrowanych poziomów grzania dla tego wypału.', 20, 40);
-    return;
+    ctx.fillText('Brak zarejestrowanych poziomów grzania ani RoR dla tego wypału.', 20, 80);
   }
-
-  const allVals = points.flatMap(p => seriesDefs.map(([key]) => p[key])).filter(v => v != null);
-  const minV = Math.min(...allVals, 0);
-  const maxV = Math.max(...allVals, 10);
-
-  ctx.fillStyle = '#776a5a';
-  ctx.font = '11px sans-serif';
-  for (let i = 0; i <= 4; i++) {
-    const v = minV + (maxV - minV) * i / 4;
-    const yy = geom.padT + geom.h - (i / 4) * geom.h;
-    ctx.fillText(v.toFixed(0), 10, yy + 4);
-    ctx.strokeStyle = '#f0ece3';
-    ctx.beginPath(); ctx.moveTo(geom.padL, yy); ctx.lineTo(geom.padL + geom.w, yy); ctx.stroke();
-  }
-  drawTimeAxis(ctx, geom, points);
-  seriesDefs.forEach(([key, color]) => drawSeriesLine(ctx, geom, points, key, color, minV, maxV));
-  drawMilestones(ctx, geom, points, milestones, geom.padT + 16);
-  drawLegend(ctx, geom, seriesDefs.map(([, color, name]) => [name, color]));
 }
 
 function setupChartHover() {
@@ -419,7 +436,7 @@ function setupChartHover() {
 
     tooltip.innerHTML =
       '<strong>Czas: ' + mmss(p.t) + '</strong><br>' +
-      'Internal (BT): ' + fmtVal(p.internal) + '°C<br>' +
+      'Internal (BT): ' + fmtVal(p.internal) + '°C · RoR: ' + fmtVal(p.ror) + '°C/min<br>' +
       'Hot Air: ' + fmtVal(p.hotair) + '°C<br>' +
       'Tower/Drum: ' + fmtVal(p.tower) + '°C<br>' +
       '<span style="color:#cbbfa9;">— grzanie —</span><br>' +
@@ -465,6 +482,7 @@ async function loadCharts() {
   const resp = await fetch("{{ url_for('roast_curve', prfl_m_cd=r['prfl_m_cd']) }}");
   const data = await resp.json();
   CHART_POINTS = data.points || [];
+  computeROR(CHART_POINTS, 30); // 30s sliding window on Internal (BT), scaled to °C/min
   CHART_MILESTONES = MILESTONE_DEFS;
   drawTempChart(CHART_POINTS, CHART_MILESTONES);
   drawControlChart(CHART_POINTS, CHART_MILESTONES);
